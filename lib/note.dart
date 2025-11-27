@@ -18,7 +18,7 @@ class Note {
   late PopupMenuButton button;
   NoteOption? selectedNoteOption;
 
-  Note(this.title, this.body, this.lastEdited, this.lineIndex, this.index);
+  Note(this.title, this.body, this.lastEdited, this.lineIndex, this.index, {required String title});
 
   Widget buildTitle(BuildContext context) => Text(
         title,
