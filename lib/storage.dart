@@ -46,4 +46,38 @@ class NotesStorage {
       return [];
     }
   }
+
+  // ADD THESE NEW METHODS:
+  Future<File> rewriteAllNotes(List<Note> notes) async {
+    final file = await _localFile;
+    String content = "";
+
+    for (Note note in notes) {
+      content += note.title +
+          "\n" +
+          note.body +
+          "\n" +
+          note.lastEdited.toIso8601String() +
+          "\n";
+    }
+
+    return file.writeAsString(content);
+  }
+
+  Future<void> deleteNote(int index) async {
+    List<Note> notes = await readNotes();
+    if (index >= 0 && index < notes.length) {
+      notes.removeAt(index);
+      await rewriteAllNotes(notes);
+    }
+  }
+
+  Future<void> updateNote(
+      int index, String title, String body, String lastEdited) async {
+    List<Note> notes = await readNotes();
+    if (index >= 0 && index < notes.length) {
+      notes[index] = Note(title, body, DateTime.parse(lastEdited), -1, index);
+      await rewriteAllNotes(notes);
+    }
+  }
 }

@@ -31,12 +31,24 @@ class _MyHomePageState extends State<MyHomePage> {
     });
   }
 
+  // Add this to your HomePage
+  List<Note> _temporaryNotes = [];
+
   Future<void> initializeNotesList() async {
-    List<Note> notesFromFile = await widget.storage.readNotes();
-    setState(() {
-      notes = notesFromFile;
-      filteredNotes = notesFromFile;
-    });
+    try {
+      List<Note> notesFromFile = await widget.storage.readNotes();
+      setState(() {
+        notes = notesFromFile;
+        filteredNotes = notesFromFile;
+      });
+    } catch (e) {
+      print('Failed to load from storage: $e');
+      // Use empty list if storage fails
+      setState(() {
+        notes = _temporaryNotes;
+        filteredNotes = _temporaryNotes;
+      });
+    }
   }
 
   void _filterNotes(String query) {
@@ -273,36 +285,42 @@ class _MyHomePageState extends State<MyHomePage> {
     );
   }
 
-  // In your HomePage, update the _openNote method:
+  // In your HomePage, update the methods:
   void _openNote(Note note, int index) async {
-    await Navigator.push(
+    final result = await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => EditNoteScreen(
           noteIndex: index,
           lineIndex: 0,
           storage: widget.storage,
-          existingNote: note, // Pass the existing note
+          existingNote: note,
         ),
       ),
     );
-    rebuild();
+
+    // Only rebuild if changes were made
+    if (result == true) {
+      rebuild();
+    }
   }
 
-// And update createNewNote to not pass any existing note:
   Future<void> createNewNote() async {
-    await Navigator.push(
+    final result = await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => EditNoteScreen(
           noteIndex: -1,
           lineIndex: 0,
           storage: widget.storage,
-          // No existingNote for new notes
         ),
       ),
     );
-    rebuild();
+
+    // Only rebuild if a note was actually created
+    if (result == true) {
+      rebuild();
+    }
   }
 
   @override

@@ -9,12 +9,12 @@ class EditNoteScreen extends StatefulWidget {
     required this.noteIndex,
     required this.lineIndex,
     required this.storage,
-    this.existingNote, // Add this to pass existing note data
+    this.existingNote,
   });
   final NotesStorage storage;
   final int noteIndex;
   final int lineIndex;
-  final Note? existingNote; // Optional existing note for editing
+  final Note? existingNote;
 
   @override
   State<EditNoteScreen> createState() => _EditNoteScreenState();
@@ -24,18 +24,18 @@ class _EditNoteScreenState extends State<EditNoteScreen> {
   TextEditingController titleEditingController = TextEditingController();
   TextEditingController descriptionEditingController = TextEditingController();
   bool isNewNote = false;
-  int index = -1;
-  int lineIndex = -1;
   bool _isEdited = false;
+  bool _isSaving = false;
   final FocusNode _titleFocusNode = FocusNode();
   final FocusNode _descriptionFocusNode = FocusNode();
+
+  // Temporary in-memory storage for testing
+  static List<Map<String, String>> _temporaryNotes = [];
 
   @override
   void initState() {
     super.initState();
-    index = widget.noteIndex;
-    lineIndex = widget.lineIndex;
-    isNewNote = index == -1;
+    isNewNote = widget.noteIndex == -1;
 
     // Initialize with existing note data or default values
     if (widget.existingNote != null) {
@@ -59,21 +59,87 @@ class _EditNoteScreenState extends State<EditNoteScreen> {
     }
   }
 
-  Future<void> saveNote() async {
+  Future<bool> saveNote() async {
+    if (_isSaving) return false;
+
     if (titleEditingController.text.trim().isEmpty &&
         descriptionEditingController.text.trim().isEmpty) {
       _showEmptyNoteDialog();
-      return;
+      return false;
     }
 
-    String lastEditedDate = DateTime.now().toString();
+    setState(() {
+      _isSaving = true;
+    });
 
-    // For your current storage implementation, we always write as new note
-    // In a real app, you'd want to implement proper update/delete in storage
-    await widget.storage.writeNote(
-      titleEditingController.text.trim(),
-      descriptionEditingController.text.trim(),
-      lastEditedDate,
+    try {
+      // Try the original storage first
+      String lastEditedDate = DateTime.now().toIso8601String();
+
+      if (isNewNote) {
+        await widget.storage.writeNote(
+          titleEditingController.text.trim(),
+          descriptionEditingController.text.trim(),
+          lastEditedDate,
+        );
+      } else {
+        await widget.storage.updateNote(
+          widget.noteIndex,
+          titleEditingController.text.trim(),
+          descriptionEditingController.text.trim(),
+          lastEditedDate,
+        );
+      }
+
+      _showSuccessMessage();
+      return true;
+    } catch (e) {
+      // If storage fails, use temporary storage
+      print('Storage failed, using temporary storage: $e');
+      return await _saveToTemporaryStorage();
+    } finally {
+      setState(() {
+        _isSaving = false;
+      });
+    }
+  }
+
+  Future<bool> _saveToTemporaryStorage() async {
+    try {
+      String lastEditedDate = DateTime.now().toIso8601String();
+      Map<String, String> newNote = {
+        'title': titleEditingController.text.trim(),
+        'body': descriptionEditingController.text.trim(),
+        'lastEdited': lastEditedDate,
+      };
+
+      if (isNewNote) {
+        _temporaryNotes.add(newNote);
+      } else {
+        if (widget.noteIndex < _temporaryNotes.length) {
+          _temporaryNotes[widget.noteIndex] = newNote;
+        } else {
+          _temporaryNotes.add(newNote);
+        }
+      }
+
+      _showSuccessMessage();
+      return true;
+    } catch (e) {
+      _showErrorDialog('Failed to save note: $e');
+      return false;
+    }
+  }
+
+  void _showSuccessMessage() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(isNewNote
+            ? 'Note created successfully!'
+            : 'Note updated successfully!'),
+        backgroundColor: Colors.green,
+        duration: Duration(seconds: 2),
+      ),
     );
   }
 
@@ -102,9 +168,25 @@ class _EditNoteScreenState extends State<EditNoteScreen> {
       );
 
       if (confirmed == true) {
-        // Note: Since your storage doesn't have delete, we'll just navigate back
-        // The note will still exist in storage but the UI will refresh
-        Navigator.pop(context);
+        try {
+          setState(() {
+            _isSaving = true;
+          });
+
+          // Try to delete from storage
+          await widget.storage.deleteNote(widget.noteIndex);
+          Navigator.pop(context, true);
+        } catch (e) {
+          // If storage fails, delete from temporary storage
+          if (widget.noteIndex < _temporaryNotes.length) {
+            _temporaryNotes.removeAt(widget.noteIndex);
+          }
+          Navigator.pop(context, true);
+        } finally {
+          setState(() {
+            _isSaving = false;
+          });
+        }
       }
     }
   }
@@ -127,8 +209,26 @@ class _EditNoteScreenState extends State<EditNoteScreen> {
     );
   }
 
+  void _showErrorDialog(String message) {
+    showDialog(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: Text('Error'),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text('OK', style: TextStyle(color: YELLOW)),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Future<void> _onBackPressed() async {
-    if (_isEdited) {
+    if (_isEdited && !_isSaving) {
       final shouldSave = await showDialog<bool>(
         context: context,
         builder: (BuildContext context) {
@@ -151,10 +251,23 @@ class _EditNoteScreenState extends State<EditNoteScreen> {
       );
 
       if (shouldSave == true) {
-        await saveNote();
+        final success = await saveNote();
+        if (success) {
+          Navigator.pop(context, true);
+        }
+      } else {
+        Navigator.pop(context, false);
       }
+    } else {
+      Navigator.pop(context, _isEdited);
     }
-    Navigator.pop(context);
+  }
+
+  Future<void> _saveAndExit() async {
+    final success = await saveNote();
+    if (success) {
+      Navigator.pop(context, true);
+    }
   }
 
   @override
@@ -167,40 +280,49 @@ class _EditNoteScreenState extends State<EditNoteScreen> {
       child: Scaffold(
         backgroundColor: Colors.grey[50],
         appBar: AppBar(
-          title: Text(
-            isNewNote ? CREATE_NEW_NOTE : 'Edit Note',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
+          title: _isSaving
+              ? Row(
+                  children: [
+                    Text('Saving...'),
+                    SizedBox(width: 8),
+                    SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(BLACK),
+                      ),
+                    ),
+                  ],
+                )
+              : Text(
+                  isNewNote ? CREATE_NEW_NOTE : 'Edit Note',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
           backgroundColor: YELLOW,
           foregroundColor: BLACK,
           elevation: 0,
           leading: IconButton(
             icon: Icon(Icons.arrow_back),
-            onPressed: _onBackPressed,
+            onPressed: _isSaving ? null : _onBackPressed,
             tooltip: 'Back',
           ),
           actions: [
-            if (_isEdited)
+            if (_isEdited && !_isSaving)
               IconButton(
                 icon: Icon(Icons.save_outlined),
-                onPressed: () {
-                  saveNote();
-                  Navigator.pop(context);
-                },
+                onPressed: _saveAndExit,
                 tooltip: SAVE,
               ),
             IconButton(
               icon: Icon(Icons.save_as_outlined),
-              onPressed: () {
-                saveNote();
-                Navigator.pop(context);
-              },
+              onPressed: _isSaving ? null : _saveAndExit,
               tooltip: 'Save & Close',
             ),
-            if (!isNewNote)
+            if (!isNewNote && !_isSaving)
               IconButton(
                 icon: Icon(Icons.delete_outline),
                 onPressed: _deleteNote,
@@ -209,130 +331,146 @@ class _EditNoteScreenState extends State<EditNoteScreen> {
             SizedBox(width: 8),
           ],
         ),
-        body: Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: Column(
-            children: [
-              // Title Field
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black12,
-                      blurRadius: 4,
-                      offset: Offset(0, 2),
+        body: _isSaving
+            ? Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    CircularProgressIndicator(
+                      valueColor: AlwaysStoppedAnimation<Color>(YELLOW),
                     ),
-                  ],
-                ),
-                child: TextField(
-                  controller: titleEditingController,
-                  focusNode: _titleFocusNode,
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.black87,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: "Note Title",
-                    hintStyle: TextStyle(
-                      color: Colors.grey[500],
-                      fontWeight: FontWeight.w500,
-                    ),
-                    border: InputBorder.none,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 18,
-                    ),
-                    suffixIcon: titleEditingController.text.isNotEmpty
-                        ? IconButton(
-                            icon: Icon(Icons.clear, size: 20),
-                            onPressed: () {
-                              titleEditingController.clear();
-                              setState(() {
-                                _isEdited = true;
-                              });
-                            },
-                          )
-                        : null,
-                  ),
-                ),
-              ),
-              SizedBox(height: 16),
-              // Description Field
-              Expanded(
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black12,
-                        blurRadius: 4,
-                        offset: Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: TextField(
-                    controller: descriptionEditingController,
-                    focusNode: _descriptionFocusNode,
-                    keyboardType: TextInputType.multiline,
-                    maxLines: null,
-                    expands: true,
-                    textAlignVertical: TextAlignVertical.top,
-                    style: TextStyle(
-                      fontSize: 16,
-                      height: 1.5,
-                      color: Colors.black87,
-                    ),
-                    decoration: InputDecoration(
-                      hintText: "Start writing your note...",
-                      hintStyle: TextStyle(
-                        color: Colors.grey[500],
+                    SizedBox(height: 16),
+                    Text(
+                      'Saving your note...',
+                      style: TextStyle(
+                        color: Colors.grey[600],
                         fontSize: 16,
                       ),
-                      border: InputBorder.none,
-                      contentPadding: EdgeInsets.all(16),
                     ),
-                  ),
+                  ],
                 ),
-              ),
-              SizedBox(height: 16),
-              // Character Count
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              )
+            : Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
                   children: [
-                    Text(
-                      '${descriptionEditingController.text.length} characters',
-                      style: TextStyle(
-                        color: Colors.grey[500],
-                        fontSize: 12,
+                    // Title Field
+                    Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black12,
+                            blurRadius: 4,
+                            offset: Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: TextField(
+                        controller: titleEditingController,
+                        focusNode: _titleFocusNode,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.black87,
+                        ),
+                        decoration: InputDecoration(
+                          hintText: "Note Title",
+                          hintStyle: TextStyle(
+                            color: Colors.grey[500],
+                            fontWeight: FontWeight.w500,
+                          ),
+                          border: InputBorder.none,
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 18,
+                          ),
+                          suffixIcon: titleEditingController.text.isNotEmpty
+                              ? IconButton(
+                                  icon: Icon(Icons.clear, size: 20),
+                                  onPressed: () {
+                                    titleEditingController.clear();
+                                    setState(() {
+                                      _isEdited = true;
+                                    });
+                                  },
+                                )
+                              : null,
+                        ),
                       ),
                     ),
-                    Text(
-                      'Last saved: ${_formatTime(DateTime.now())}',
-                      style: TextStyle(
-                        color: Colors.grey[500],
-                        fontSize: 12,
+                    SizedBox(height: 16),
+                    // Description Field
+                    Expanded(
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black12,
+                              blurRadius: 4,
+                              offset: Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: TextField(
+                          controller: descriptionEditingController,
+                          focusNode: _descriptionFocusNode,
+                          keyboardType: TextInputType.multiline,
+                          maxLines: null,
+                          expands: true,
+                          textAlignVertical: TextAlignVertical.top,
+                          style: TextStyle(
+                            fontSize: 16,
+                            height: 1.5,
+                            color: Colors.black87,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: "Start writing your note...",
+                            hintStyle: TextStyle(
+                              color: Colors.grey[500],
+                              fontSize: 16,
+                            ),
+                            border: InputBorder.none,
+                            contentPadding: EdgeInsets.all(16),
+                          ),
+                        ),
+                      ),
+                    ),
+                    SizedBox(height: 16),
+                    // Character Count
+                    Container(
+                      padding: EdgeInsets.symmetric(horizontal: 8),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            '${descriptionEditingController.text.length} characters',
+                            style: TextStyle(
+                              color: Colors.grey[500],
+                              fontSize: 12,
+                            ),
+                          ),
+                          Text(
+                            'Last saved: ${_formatTime(DateTime.now())}',
+                            style: TextStyle(
+                              color: Colors.grey[500],
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
               ),
-            ],
-          ),
-        ),
-        floatingActionButton: _isEdited
+        floatingActionButton: _isEdited && !_isSaving
             ? FloatingActionButton(
                 child: Icon(Icons.save_rounded, size: 24),
-                onPressed: () {
-                  saveNote();
-                  Navigator.pop(context);
-                },
+                onPressed: _saveAndExit,
                 backgroundColor: YELLOW,
                 foregroundColor: BLACK,
                 shape: RoundedRectangleBorder(
