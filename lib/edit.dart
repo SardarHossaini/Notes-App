@@ -473,18 +473,6 @@ class _EditNoteScreenState extends State<EditNoteScreen> {
                   ],
                 ),
               ),
-        floatingActionButton: _isEdited && !_isSaving
-            ? FloatingActionButton(
-                child: Icon(Icons.save_rounded, size: 24),
-                onPressed: _saveAndExit,
-                backgroundColor: YELLOW,
-                foregroundColor: BLACK,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                elevation: 4,
-              )
-            : null,
       ),
     );
   }
