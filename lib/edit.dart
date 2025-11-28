@@ -59,6 +59,8 @@ class _EditNoteScreenState extends State<EditNoteScreen> {
     }
   }
 
+  // In your EditNoteScreen, update the saveNote method:
+
   Future<bool> saveNote() async {
     if (_isSaving) return false;
 
@@ -72,31 +74,35 @@ class _EditNoteScreenState extends State<EditNoteScreen> {
       _isSaving = true;
     });
 
-    try {
-      // Try the original storage first
-      String lastEditedDate = DateTime.now().toIso8601String();
+    String lastEditedDate = DateTime.now().toIso8601String();
 
+    try {
       if (isNewNote) {
+        // Create new note - default to unpinned
         await widget.storage.writeNote(
           titleEditingController.text.trim(),
           descriptionEditingController.text.trim(),
           lastEditedDate,
+          isPinned: false,
         );
       } else {
+        // Update existing note - preserve pinned status
+        bool currentPinnedStatus = widget.existingNote?.isPinned ?? false;
         await widget.storage.updateNote(
           widget.noteIndex,
           titleEditingController.text.trim(),
           descriptionEditingController.text.trim(),
           lastEditedDate,
+          isPinned: currentPinnedStatus,
         );
       }
 
       _showSuccessMessage();
       return true;
     } catch (e) {
-      // If storage fails, use temporary storage
-      print('Storage failed, using temporary storage: $e');
-      return await _saveToTemporaryStorage();
+      print('Save error: $e');
+      _showErrorDialog('Failed to save note: $e');
+      return false;
     } finally {
       setState(() {
         _isSaving = false;

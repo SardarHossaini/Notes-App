@@ -18,6 +18,7 @@ class _MyHomePageState extends State<MyHomePage> {
   List<Note> filteredNotes = [];
   bool _isSearching = false;
   final TextEditingController _searchController = TextEditingController();
+  bool _isLoading = true;
 
   @override
   void initState() {
@@ -31,22 +32,33 @@ class _MyHomePageState extends State<MyHomePage> {
     });
   }
 
-  // Add this to your HomePage
-  List<Note> _temporaryNotes = [];
-
   Future<void> initializeNotesList() async {
+    setState(() {
+      _isLoading = true;
+    });
+
     try {
       List<Note> notesFromFile = await widget.storage.readNotes();
+      print('Loaded ${notesFromFile.length} notes from storage'); // Debug print
+
+      // Sort notes: pinned first, then by last edited date
+      notesFromFile.sort((a, b) {
+        if (a.isPinned && !b.isPinned) return -1;
+        if (!a.isPinned && b.isPinned) return 1;
+        return b.lastEdited.compareTo(a.lastEdited);
+      });
+
       setState(() {
         notes = notesFromFile;
         filteredNotes = notesFromFile;
+        _isLoading = false;
       });
     } catch (e) {
-      print('Failed to load from storage: $e');
-      // Use empty list if storage fails
+      print('Error loading notes: $e');
       setState(() {
-        notes = _temporaryNotes;
-        filteredNotes = _temporaryNotes;
+        notes = [];
+        filteredNotes = [];
+        _isLoading = false;
       });
     }
   }
@@ -57,34 +69,13 @@ class _MyHomePageState extends State<MyHomePage> {
         filteredNotes = notes;
         _isSearching = false;
       } else {
-        // Use the buildTitle and buildSubtitle methods to search in note content
         filteredNotes = notes.where((note) {
-          final title = _getNoteTitle(note);
-          final subtitle = _getNoteSubtitle(note);
-          return title.toLowerCase().contains(query.toLowerCase()) ||
-              subtitle.toLowerCase().contains(query.toLowerCase());
+          return note.title.toLowerCase().contains(query.toLowerCase()) ||
+              note.body.toLowerCase().contains(query.toLowerCase());
         }).toList();
         _isSearching = true;
       }
     });
-  }
-
-  String _getNoteTitle(Note note) {
-    // Extract title from the note's buildTitle method
-    final titleWidget = note.buildTitle(context);
-    if (titleWidget is Text) {
-      return titleWidget.data ?? '';
-    }
-    return '';
-  }
-
-  String _getNoteSubtitle(Note note) {
-    // Extract subtitle from the note's buildSubtitle method
-    final subtitleWidget = note.buildSubtitle(context);
-    if (subtitleWidget is Text) {
-      return subtitleWidget.data ?? '';
-    }
-    return '';
   }
 
   void _clearSearch() {
@@ -92,8 +83,115 @@ class _MyHomePageState extends State<MyHomePage> {
     _filterNotes('');
   }
 
+  void _handleNoteAction(Note note, NoteOption action) async {
+    final index = notes.indexOf(note);
+
+    switch (action) {
+      case NoteOption.edit:
+        _openNote(note, index);
+        break;
+      case NoteOption.delete:
+        _deleteNote(note, index);
+        break;
+      case NoteOption.save:
+        // Not used in this context
+        break;
+    }
+  }
+
+  Future<void> _togglePin(Note note, int index) async {
+    try {
+      // Create updated note with toggled pin status
+      Note updatedNote = Note(
+        note.title,
+        note.body,
+        note.lastEdited,
+        note.lineIndex,
+        note.index,
+        isPinned: !note.isPinned,
+      );
+
+      // Update in storage
+      await widget.storage.updateNote(
+        index,
+        updatedNote.title,
+        updatedNote.body,
+        updatedNote.lastEdited.toIso8601String(),
+        isPinned: updatedNote.isPinned,
+      );
+
+      // Reload the list to get the updated sorted order
+      await initializeNotesList();
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(updatedNote.isPinned ? 'Note pinned' : 'Note unpinned'),
+          backgroundColor: Colors.green,
+          duration: Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      print('Error pinning note: $e');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to pin note'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Future<void> _deleteNote(Note note, int index) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: Text('Delete Note'),
+          content: Text(
+              'Are you sure you want to delete "${note.title}"? This action cannot be undone.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text('CANCEL', style: TextStyle(color: Colors.grey[600])),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Text('DELETE', style: TextStyle(color: Colors.red)),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed == true) {
+      try {
+        await widget.storage.deleteNote(index);
+        rebuild();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Note deleted successfully'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      } catch (e) {
+        print('Error deleting note: $e');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to delete note'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    // Separate pinned and unpinned notes
+    final pinnedNotes = filteredNotes.where((note) => note.isPinned).toList();
+    final unpinnedNotes =
+        filteredNotes.where((note) => !note.isPinned).toList();
+
     return Scaffold(
       backgroundColor: Colors.grey[50],
       appBar: AppBar(
@@ -131,86 +229,136 @@ class _MyHomePageState extends State<MyHomePage> {
           ),
         ],
       ),
-      body: Column(
-        children: <Widget>[
-          // Search Bar
-          Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(25),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black12,
-                    blurRadius: 8,
-                    offset: Offset(0, 2),
+      body: _isLoading
+          ? Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  CircularProgressIndicator(
+                    valueColor: AlwaysStoppedAnimation<Color>(YELLOW),
+                  ),
+                  SizedBox(height: 16),
+                  Text(
+                    'Loading your notes...',
+                    style: TextStyle(
+                      color: Colors.grey[600],
+                      fontSize: 16,
+                    ),
                   ),
                 ],
               ),
-              child: SearchBar(
-                controller: _searchController,
-                hintText: "Search your notes...",
-                onChanged: _filterNotes,
-                leading: Icon(Icons.search, color: Colors.grey[600]),
-                trailing: _searchController.text.isNotEmpty
-                    ? [
-                        IconButton(
-                          icon: Icon(Icons.clear, size: 20),
-                          onPressed: _clearSearch,
-                        )
-                      ]
-                    : null,
-                elevation: MaterialStateProperty.all(0),
-                backgroundColor: MaterialStateProperty.all(Colors.transparent),
-                shape: MaterialStateProperty.all(
-                  RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(25),
-                  ),
-                ),
-              ),
-            ),
-          ),
-
-          // Notes Count
-          if (!_isSearching)
-            Padding(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 24.0, vertical: 8),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  '${notes.length} ${notes.length == 1 ? 'note' : 'notes'}',
-                  style: TextStyle(
-                    color: Colors.grey[600],
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-            ),
-
-          // Notes List
-          Expanded(
-            child: filteredNotes.isEmpty
-                ? _buildEmptyState()
-                : Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                    child: ListView.separated(
-                      itemCount: filteredNotes.length,
-                      physics: BouncingScrollPhysics(),
-                      itemBuilder: (context, index) {
-                        final item = filteredNotes[index];
-                        return _buildNoteCard(item, index);
-                      },
-                      separatorBuilder: (BuildContext context, int index) {
-                        return SizedBox(height: 8);
-                      },
+            )
+          : Column(
+              children: <Widget>[
+                // Search Bar
+                Padding(
+                  padding: const EdgeInsets.all(16.0),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(25),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black12,
+                          blurRadius: 8,
+                          offset: Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: SearchBar(
+                      controller: _searchController,
+                      hintText: "Search your notes...",
+                      onChanged: _filterNotes,
+                      leading: Icon(Icons.search, color: Colors.grey[600]),
+                      trailing: _searchController.text.isNotEmpty
+                          ? [
+                              IconButton(
+                                icon: Icon(Icons.clear, size: 20),
+                                onPressed: _clearSearch,
+                              )
+                            ]
+                          : null,
+                      elevation: MaterialStateProperty.all(0),
+                      backgroundColor:
+                          MaterialStateProperty.all(Colors.transparent),
+                      shape: MaterialStateProperty.all(
+                        RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(25),
+                        ),
+                      ),
                     ),
                   ),
-          ),
-        ],
-      ),
+                ),
+
+                // Notes Count
+                if (!_isSearching)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 24.0, vertical: 8),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '${notes.length} ${notes.length == 1 ? 'note' : 'notes'} • ${pinnedNotes.length} pinned',
+                        style: TextStyle(
+                          color: Colors.grey[600],
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // Notes List
+                Expanded(
+                  child: filteredNotes.isEmpty
+                      ? _buildEmptyState()
+                      : ListView(
+                          physics: BouncingScrollPhysics(),
+                          children: [
+                            // Pinned Notes Section
+                            if (pinnedNotes.isNotEmpty) ...[
+                              Padding(
+                                padding: EdgeInsets.symmetric(
+                                    horizontal: 24, vertical: 8),
+                                child: Text(
+                                  'PINNED',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.grey[500],
+                                    letterSpacing: 1,
+                                  ),
+                                ),
+                              ),
+                              ...pinnedNotes
+                                  .map((note) => _buildNoteCard(note)),
+                              Divider(height: 20),
+                            ],
+
+                            // Other Notes Section
+                            if (unpinnedNotes.isNotEmpty) ...[
+                              if (pinnedNotes.isNotEmpty)
+                                Padding(
+                                  padding: EdgeInsets.symmetric(
+                                      horizontal: 24, vertical: 8),
+                                  child: Text(
+                                    'OTHERS',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.grey[500],
+                                      letterSpacing: 1,
+                                    ),
+                                  ),
+                                ),
+                              ...unpinnedNotes
+                                  .map((note) => _buildNoteCard(note)),
+                            ],
+                          ],
+                        ),
+                ),
+              ],
+            ),
       floatingActionButton: FloatingActionButton(
         child: Icon(Icons.add, size: 28),
         tooltip: CREATE_NEW_NOTE,
@@ -225,8 +373,11 @@ class _MyHomePageState extends State<MyHomePage> {
     );
   }
 
-  Widget _buildNoteCard(Note note, int index) {
+  Widget _buildNoteCard(Note note) {
+    final index = notes.indexOf(note);
+
     return Card(
+      margin: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       elevation: 2,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
@@ -235,14 +386,57 @@ class _MyHomePageState extends State<MyHomePage> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(12),
+          border: note.isPinned ? Border.all(color: YELLOW, width: 2) : null,
         ),
         child: ListTile(
           contentPadding: EdgeInsets.all(16),
+          leading: note.isPinned
+              ? Icon(Icons.push_pin, color: YELLOW, size: 20)
+              : null,
           title: note.buildTitle(context),
           subtitle: note.buildSubtitle(context),
-          trailing: IconButton(
-            icon: Icon(Icons.chevron_right, color: Colors.grey[400]),
-            onPressed: () => _openNote(note, index),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Pin Button
+              IconButton(
+                icon: Icon(
+                  note.isPinned ? Icons.push_pin : Icons.push_pin_outlined,
+                  color: note.isPinned ? YELLOW : Colors.grey[400],
+                  size: 20,
+                ),
+                onPressed: () => _togglePin(note, index),
+                tooltip: note.isPinned ? 'Unpin' : 'Pin',
+              ),
+              // More Options Menu
+              PopupMenuButton<NoteOption>(
+                icon: Icon(Icons.more_vert, size: 20, color: Colors.grey[600]),
+                onSelected: (NoteOption item) => _handleNoteAction(note, item),
+                itemBuilder: (BuildContext context) =>
+                    <PopupMenuEntry<NoteOption>>[
+                  PopupMenuItem<NoteOption>(
+                    value: NoteOption.edit,
+                    child: Row(
+                      children: [
+                        Icon(Icons.edit, size: 20, color: Colors.grey[600]),
+                        SizedBox(width: 8),
+                        Text(EDIT),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem<NoteOption>(
+                    value: NoteOption.delete,
+                    child: Row(
+                      children: [
+                        Icon(Icons.delete, size: 20, color: Colors.red),
+                        SizedBox(width: 8),
+                        Text(DELETE, style: TextStyle(color: Colors.red)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
           onTap: () => _openNote(note, index),
         ),
@@ -285,7 +479,6 @@ class _MyHomePageState extends State<MyHomePage> {
     );
   }
 
-  // In your HomePage, update the methods:
   void _openNote(Note note, int index) async {
     final result = await Navigator.push(
       context,
@@ -299,7 +492,6 @@ class _MyHomePageState extends State<MyHomePage> {
       ),
     );
 
-    // Only rebuild if changes were made
     if (result == true) {
       rebuild();
     }
@@ -317,15 +509,8 @@ class _MyHomePageState extends State<MyHomePage> {
       ),
     );
 
-    // Only rebuild if a note was actually created
     if (result == true) {
       rebuild();
     }
-  }
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
   }
 }

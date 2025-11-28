@@ -1,83 +1,113 @@
-import 'package:path_provider/path_provider.dart';
-import 'dart:async';
-import 'dart:io';
 import 'dart:convert';
-
 import 'note.dart';
-import 'constants.dart';
 
 class NotesStorage {
-  int numberOfNote = 0;
+  // Temporary in-memory storage
+  static List<Map<String, dynamic>> _temporaryNotes = [];
+  static int _noteCounter = 0;
 
-  Future<String> get _localPath async {
-    final directory = await getApplicationDocumentsDirectory();
-    return directory.path;
-  }
+  Future<void> writeNote(String title, String description, String lastEdited,
+      {bool isPinned = false}) async {
+    // Add note to temporary storage
+    _temporaryNotes.add({
+      'id': _noteCounter++,
+      'title': title,
+      'body': description,
+      'lastEdited': lastEdited,
+      'isPinned': isPinned,
+    });
 
-  Future<File> get _localFile async {
-    final path = await _localPath;
-    return File('$path/notes.txt');
-  }
-
-  Future<File> writeNote(
-      String title, String description, String lastEdited) async {
-    final file = await _localFile;
-    String content = title + "\n" + description + "\n" + lastEdited + "\n";
-    return file.writeAsString(content, mode: FileMode.append);
+    print(
+        'Note saved to temporary storage. Total notes: ${_temporaryNotes.length}');
   }
 
   Future<List<Note>> readNotes() async {
     try {
-      final file = await _localFile;
-      String contents = await file.readAsString();
-      List<String> lines = contents.split("\n");
+      // If no notes exist, create some sample data
+      if (_temporaryNotes.isEmpty) {
+        _temporaryNotes.addAll([
+          {
+            'id': 0,
+            'title': 'Welcome to Notes App!',
+            'body':
+                'This is your first note. Tap the + button to create more notes.',
+            'lastEdited': DateTime.now().toIso8601String(),
+            'isPinned': true,
+          },
+          {
+            'id': 1,
+            'title': 'Shopping List',
+            'body': 'Milk, Eggs, Bread, Fruits',
+            'lastEdited':
+                DateTime.now().subtract(Duration(hours: 2)).toIso8601String(),
+            'isPinned': false,
+          },
+        ]);
+        _noteCounter = 2;
+      }
+
+      // Convert temporary storage to Note objects
       List<Note> notes = [];
 
-      for (int i = 0; i < lines.length - 1; i += 3) {
-        String title = lines[i];
-        String description = lines[i + 1];
-        String lastEdited = lines[i + 2];
-        Note note =
-            Note(title, description, DateTime.parse(lastEdited), -1, i ~/ 3);
-        notes.add(note);
+      for (int i = 0; i < _temporaryNotes.length; i++) {
+        var noteData = _temporaryNotes[i];
+        notes.add(Note(
+          noteData['title'] ?? '',
+          noteData['body'] ?? '',
+          DateTime.parse(noteData['lastEdited']),
+          -1,
+          i,
+          isPinned: noteData['isPinned'] ?? false,
+        ));
       }
+
+      print('Loaded ${notes.length} notes from temporary storage');
       return notes;
     } catch (e) {
+      print('Error reading from temporary storage: $e');
       return [];
     }
   }
 
-  // ADD THESE NEW METHODS:
-  Future<File> rewriteAllNotes(List<Note> notes) async {
-    final file = await _localFile;
-    String content = "";
-
-    for (Note note in notes) {
-      content += note.title +
-          "\n" +
-          note.body +
-          "\n" +
-          note.lastEdited.toIso8601String() +
-          "\n";
+  Future<void> updateNote(
+      int index, String title, String body, String lastEdited,
+      {bool isPinned = false}) async {
+    if (index >= 0 && index < _temporaryNotes.length) {
+      _temporaryNotes[index] = {
+        'id': _temporaryNotes[index]['id'],
+        'title': title,
+        'body': body,
+        'lastEdited': lastEdited,
+        'isPinned': isPinned,
+      };
+      print('Note updated in temporary storage');
     }
-
-    return file.writeAsString(content);
   }
 
   Future<void> deleteNote(int index) async {
-    List<Note> notes = await readNotes();
-    if (index >= 0 && index < notes.length) {
-      notes.removeAt(index);
-      await rewriteAllNotes(notes);
+    if (index >= 0 && index < _temporaryNotes.length) {
+      _temporaryNotes.removeAt(index);
+      print(
+          'Note deleted from temporary storage. Remaining: ${_temporaryNotes.length}');
     }
   }
 
-  Future<void> updateNote(
-      int index, String title, String body, String lastEdited) async {
-    List<Note> notes = await readNotes();
-    if (index >= 0 && index < notes.length) {
-      notes[index] = Note(title, body, DateTime.parse(lastEdited), -1, index);
-      await rewriteAllNotes(notes);
+  Future<void> rewriteAllNotes(List<Note> notes) async {
+    // Clear existing notes
+    _temporaryNotes.clear();
+
+    // Add all notes back
+    for (int i = 0; i < notes.length; i++) {
+      _temporaryNotes.add({
+        'id': i,
+        'title': notes[i].title,
+        'body': notes[i].body,
+        'lastEdited': notes[i].lastEdited.toIso8601String(),
+        'isPinned': notes[i].isPinned,
+      });
     }
+
+    print(
+        'All notes rewritten in temporary storage. Total: ${_temporaryNotes.length}');
   }
 }

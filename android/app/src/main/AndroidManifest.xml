@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- USEe permission wirte external storage -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
     <application
         android:label="notes_app"
         android:name="${applicationName}"
