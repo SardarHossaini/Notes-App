@@ -3,11 +3,7 @@ import 'package:intl/intl.dart';
 import 'main.dart';
 import 'constants.dart';
 
-enum NoteOption {
-  delete,
-  save,
-  edit
-}
+enum NoteOption { delete, save, edit }
 
 class Note {
   final String title;
@@ -18,7 +14,7 @@ class Note {
   late PopupMenuButton button;
   NoteOption? selectedNoteOption;
 
-  Note(this.title, this.body, this.lastEdited, this.lineIndex, this.index, {required String title});
+  Note(this.title, this.body, this.lastEdited, this.lineIndex, this.index);
 
   Widget buildTitle(BuildContext context) => Text(
         title,
